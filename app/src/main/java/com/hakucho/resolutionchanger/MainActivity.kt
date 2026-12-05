@@ -2,6 +2,7 @@ package com.hakucho.resolutionchanger
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
 import android.text.Editable
@@ -15,10 +16,12 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private var info: Info? = null
     private var first = true
+    private var muted = false
     private lateinit var tvInfo: TextView
     private lateinit var tvScale: TextView
     private lateinit var tvPrev: TextView
@@ -26,11 +29,19 @@ class MainActivity : Activity() {
     private lateinit var sb: SeekBar
     private lateinit var swManual: Switch
     private lateinit var swBoot: Switch
+    private lateinit var swShizuku: Switch
     private lateinit var etW: EditText
     private lateinit var etH: EditText
     private lateinit var etD: EditText
     private lateinit var manualBox: LinearLayout
     private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
+
+    private val permListener = Shizuku.OnRequestPermissionResultListener { _, result ->
+        runOnUiThread {
+            if (result == PackageManager.PERMISSION_GRANTED) activateShizuku()
+            else { tvMsg.text = "Izin Shizuku ditolak"; uncheckShizuku() }
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -48,6 +59,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Wm.mode = prefs.getString("mode", "root") ?: "root"
+        Shizuku.addRequestPermissionResultListener(permListener)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(40), dp(16), dp(24))
@@ -81,6 +94,12 @@ class MainActivity : Activity() {
             addView(etW); addView(etH); addView(etD)
         }
         tvPrev = TextView(this).apply { textSize = 15f; setPadding(0, dp(8), 0, dp(8)) }
+        swShizuku = Switch(this).apply {
+            text = "Akses via Shizuku (bukan root)"
+            setPadding(0, dp(4), 0, dp(4))
+            isChecked = Wm.mode == "shizuku"
+            setOnCheckedChangeListener { _, on -> if (!muted) setAccess(on) }
+        }
         swBoot = Switch(this).apply {
             text = "Terapkan ulang saat boot"
             isChecked = prefs.getBoolean("boot", true)
@@ -90,10 +109,54 @@ class MainActivity : Activity() {
         val bReset = Button(this).apply { text = "Kembalikan asli"; setOnClickListener { resetAll() } }
         tvMsg = TextView(this).apply { setPadding(0, dp(8), 0, 0) }
 
-        listOf(tvInfo, tvScale, sb, swManual, manualBox, tvPrev, swBoot, bApply, bReset, tvMsg)
+        listOf(tvInfo, tvScale, sb, swManual, manualBox, tvPrev, swShizuku, swBoot, bApply, bReset, tvMsg)
             .forEach { root.addView(it) }
         setContentView(ScrollView(this).apply { addView(root) })
         refresh()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permListener)
+        super.onDestroy()
+    }
+
+    private fun uncheckShizuku() {
+        muted = true
+        swShizuku.isChecked = false
+        muted = false
+    }
+
+    private fun activateShizuku() {
+        Wm.mode = "shizuku"
+        prefs.edit().putString("mode", "shizuku").apply()
+        tvMsg.text = "Mode Shizuku aktif"
+        refresh()
+    }
+
+    private fun setAccess(on: Boolean) {
+        if (!on) {
+            Wm.mode = "root"
+            prefs.edit().putString("mode", "root").apply()
+            tvMsg.text = "Mode root aktif"
+            refresh()
+            return
+        }
+        try {
+            if (!Shizuku.pingBinder()) {
+                tvMsg.text = "Shizuku belum jalan. Buka aplikasi Shizuku dan jalankan dulu."
+                uncheckShizuku()
+            } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                activateShizuku()
+            } else if (Shizuku.shouldShowRequestPermissionRationale()) {
+                tvMsg.text = "Izin Shizuku ditolak permanen. Aktifkan manual di aplikasi Shizuku."
+                uncheckShizuku()
+            } else {
+                Shizuku.requestPermission(100)
+            }
+        } catch (e: Throwable) {
+            tvMsg.text = "Shizuku error: ${e.message}"
+            uncheckShizuku()
+        }
     }
 
     private fun refresh() {
@@ -102,7 +165,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 info = i
                 if (i == null) {
-                    tvInfo.text = "Gagal membaca layar. Pastikan izin root diberikan."
+                    tvInfo.text = "Gagal membaca layar. Cek izin root atau Shizuku."
                     return@runOnUiThread
                 }
                 tvInfo.text = "Asli: ${i.pw}x${i.ph} @${i.pd}dpi\nSekarang: ${i.cw}x${i.ch} @${i.cd}dpi"

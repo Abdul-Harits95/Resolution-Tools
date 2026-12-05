@@ -12,6 +12,7 @@ class BootReceiver : BroadcastReceiver() {
         val h = p.getInt("h", 0)
         val d = p.getInt("d", 0)
         if (!p.getBoolean("boot", true) || w <= 0 || h <= 0 || d <= 0) return
+        Wm.mode = p.getString("mode", "root") ?: "root"
         Thread {
             Thread.sleep(8000)
             val cur = Wm.info()
